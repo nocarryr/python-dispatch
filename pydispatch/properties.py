@@ -112,12 +112,13 @@ class Property:
         Keyword Args:
             property: The :class:`Property` instance. This is useful if multiple
                 properties are bound to the same callback. The attribute name
-            keys (optional): If the :class:`Property` is a container type
-                (:class:`ListProperty` or :class:`DictProperty`), the changes
-                may be found here.
-                This is not implemented for nested containers and will only be
-                available for operations that do not alter the size of the
-                container.
+            keys (optional): Keys or indices added or changed by a container
+                operation that reports them. Removed keys are excluded.
+            removed_keys (optional): Keys removed from the top-level
+                :class:`DictProperty` value by ``del``, :meth:`dict.pop`,
+                :meth:`dict.popitem`, or :meth:`dict.clear`. This list is
+                available even when ``copy_on_change`` is disabled.
+                Nested removals do not include this argument.
 
         """
         kwargs['property'] = self
@@ -374,7 +375,7 @@ class ObservableDict(dict, Observable):
     def __delitem__(self, key):
         old = self._get_copy_or_none()
         super().__delitem__(key)
-        self._emit_change(old=old)
+        self._emit_change(removed_keys=[key], old=old)
     def update(self, *args: object, **kwargs: object) -> None:
         """Update from a mapping, iterable of pairs, and/or keyword arguments.
 
@@ -413,14 +414,31 @@ class ObservableDict(dict, Observable):
                 self._emit_change(keys=list(keys), old=old)
     def clear(self):
         old = self._get_copy_or_none()
+        removed_keys = list(self)
         super().clear()
-        self._emit_change(old=old)
+        if removed_keys:
+            self._emit_change(removed_keys=removed_keys, old=old)
+        else:
+            self._emit_change(old=old)
     def pop(self, *args):
         """Return the removed value or default after emitting a change event."""
         old = self._get_copy_or_none()
-        value = super().pop(*args)
-        self._emit_change(old=old)
+        if len(args) == 2:
+            key, default = args
+            missing = object()
+            value = super().pop(key, missing)
+            if value is missing:
+                self._emit_change(old=old)
+                return default
+        else:
+            value = super().pop(*args)
+        self._emit_change(removed_keys=[args[0]], old=old)
         return value
+    def popitem(self):
+        old = self._get_copy_or_none()
+        key, value = super().popitem()
+        self._emit_change(removed_keys=[key], old=old)
+        return key, value
     def setdefault(self, *args):
         """Return the existing or inserted value and notify on successful calls."""
         old = self._get_copy_or_none()
